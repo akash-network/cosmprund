@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"cosmossdk.io/log"
@@ -99,18 +100,17 @@ func pruneAppState(home string) error {
 		keepVersions = 10
 	}
 
-	// Mount all keys for Akash Network
-	keys := storetypes.NewKVStoreKeys(
-		// Core SDK modules
-		authtypes.StoreKey, banktypes.StoreKey, stakingtypes.StoreKey, "crisis",
-		minttypes.StoreKey, distrtypes.StoreKey, slashingtypes.StoreKey,
-		govtypes.StoreKey, paramtypes.StoreKey, "ibc", upgradetypes.StoreKey, feegrant.StoreKey,
-		evidencetypes.StoreKey, ibctransfertypes.StoreKey,
-		authzkeeper.StoreKey,
-		"consensus",
-		// Akash Network modules
-		"escrow", "deployment", "market", "provider", "audit", "cert", "take",
-	)
+	// Prune every store the chain committed at the latest height (read from its commit info),
+	// so stores added by later upgrades (wasm, bme, epochs, hold, sink, oracle, ...) are covered
+	// without a new release. Fall back to the static Akash list if the commit info can't be read.
+	storeNames, err := discoverStoreNames(appDB, latestHeight)
+	if err != nil || len(storeNames) == 0 {
+		fmt.Printf("Could not read store names from commit info (%v); using the built-in list\n", err)
+		storeNames = defaultStoreNames()
+	} else {
+		fmt.Printf("Stores from commit info at height %d: %s\n", latestHeight, strings.Join(storeNames, ", "))
+	}
+	keys := storetypes.NewKVStoreKeys(storeNames...)
 
 	fmt.Printf("Target: Keep last %d versions\n", keepVersions)
 	fmt.Printf("Processing %d stores...\n\n", len(keys))
@@ -455,6 +455,49 @@ func rootify(path, root string) string {
 
 func hasPrefix(s, prefix []byte) bool {
 	return len(s) >= len(prefix) && string(s[:len(prefix)]) == string(prefix)
+}
+
+// discoverStoreNames returns the names of the stores committed at the given height, from the
+// commit info the root multistore writes under "s/<height>". Every IAVL store of the app is in it;
+// transient and memory stores are not, since they aren't committed.
+func discoverStoreNames(appDB db.DB, height int64) ([]string, error) {
+	bz, err := appDB.Get([]byte(fmt.Sprintf("s/%d", height)))
+	if err != nil {
+		return nil, err
+	}
+	if bz == nil {
+		return nil, fmt.Errorf("no commit info at height %d", height)
+	}
+	var ci storetypes.CommitInfo
+	if err := ci.Unmarshal(bz); err != nil {
+		return nil, fmt.Errorf("decoding commit info at height %d: %w", height, err)
+	}
+	names := make([]string, 0, len(ci.StoreInfos))
+	for _, si := range ci.StoreInfos {
+		if si.Name != "" {
+			names = append(names, si.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// defaultStoreNames is the fallback list: the Akash stores as of v1.x plus the modules added in v2.x.
+// Stores that a chain doesn't have are reported and skipped.
+func defaultStoreNames() []string {
+	return []string{
+		// Core SDK modules
+		authtypes.StoreKey, banktypes.StoreKey, stakingtypes.StoreKey, "crisis",
+		minttypes.StoreKey, distrtypes.StoreKey, slashingtypes.StoreKey,
+		govtypes.StoreKey, paramtypes.StoreKey, "ibc", upgradetypes.StoreKey, feegrant.StoreKey,
+		evidencetypes.StoreKey, ibctransfertypes.StoreKey,
+		authzkeeper.StoreKey,
+		"consensus",
+		// Akash Network modules
+		"escrow", "deployment", "market", "provider", "audit", "cert", "take",
+		// Added in Akash v2.x
+		"wasm", "awasm", "bme", "epochs", "hold", "sink", "oracle",
+	}
 }
 
 func getLatestVersion(db db.DB) int64 {
