@@ -16,6 +16,7 @@ Prunes both application state (IAVL stores) and CometBFT block/state data to red
 
 - Akash Network v1.0.0 or higher
 - Cosmos SDK v0.53+
+- Go 1.27+ to build from source
 
 ## Installation
 
@@ -94,14 +95,17 @@ cosmprund prune ~/.akash/data --cosmos-sdk=true --tendermint=true --blocks=100 -
 
 ## Supported Modules
 
-### Core SDK Modules
-- acc, bank, staking, mint, distribution, slashing
-- gov, params, ibc, upgrade, feegrant, evidence
-- transfer, authz, consensus, crisis
+Cosmprund prunes **every store the chain committed at the latest height**. It reads the store names
+from the chain's commit info (`s/<height>` in `application.db`), so modules added by later upgrades
+are covered without a new release. On Akash v2.x that includes `wasm`, `bme`, `epochs`, `hold`,
+`sink` and `oracle`, which older releases skipped.
 
-### Akash Network Modules
-- escrow, deployment, market, provider
-- audit, cert, take
+If the commit info can't be read, it falls back to a built-in list:
+
+- Core SDK: acc, bank, staking, mint, distribution, slashing, gov, params, ibc, upgrade, feegrant,
+  evidence, transfer, authz, consensus, crisis
+- Akash: escrow, deployment, market, provider, audit, cert, take, wasm, awasm, bme, epochs, hold,
+  sink, oracle
 
 ## How It Works
 
